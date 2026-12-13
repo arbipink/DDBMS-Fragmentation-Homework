@@ -57,19 +57,33 @@ curl 'http://localhost:8080/ticket-types?event_id=e12194b1-292c-4d6b-86a0-4001d3
 
 Harga dihitung dari katalog `ticket_types` di database, bukan dari input klien. Jika berhasil, endpoint mengembalikan `201 Created` dan objek booking berstatus `pending`. Kesalahan validasi/request mengembalikan HTTP `400`; kegagalan penyimpanan mengembalikan HTTP `500` dengan pesan umum. Respons sukses lainnya berupa JSON; ringkasan memiliki bentuk seperti `{"total":200,"paid":100,"pending":100,"cancelled":0}`.
 
-### Keamanan transaksi dan kegagalan
+### Keamanan transaksi & kegagalan booking
 
-Repository menjalankan alur dalam satu transaksi GORM (`db.Transaction`): membaca harga tiket, menulis `bookings`, menulis semua `booking_items`, lalu menulis satu `payments` berstatus `pending`. Semua tabel transaksi membawa `customer_id` yang sama dan colocated pada shard pelanggan, sehingga penulisan satu booking berada pada shard yang sama.
+Semua operasi berada dalam **satu transaksi GORM** pada shard `customer_id` yang sama. Harga diambil dari katalog database; API tidak memercayai harga dari klien dan belum memanggil payment provider.
 
-Jika pembacaan atau salah satu insert gagal, error dikembalikan dari callback transaksi dan GORM menjalankan `ROLLBACK`. Booking yang mungkin sudah sempat ditulis tidak tertinggal tanpa item atau pembayaran. `COMMIT` hanya dilakukan setelah seluruh langkah berhasil. ID booking dan pembayaran dibuat sebelum penulisan. Endpoint ini belum memanggil payment provider eksternal; record pembayaran hanya mencatat status `pending`.
+```mermaid
+flowchart TD
+    A[Validasi request] --> B[Mulai transaksi lokal]
+    B --> C[Baca harga ticket_types]
+    C --> D[Tulis booking]
+    D --> E[Tulis semua booking_items]
+    E --> F[Tulis payment: pending]
+    F --> G{COMMIT berhasil?}
+    G -- Ya --> H[201 Created]
+    G -- Tidak --> R[ROLLBACK]
+    C -. Gagal .-> R
+    D -. Gagal .-> R
+    E -. Gagal .-> R
+    F -. Gagal .-> R
+    R --> X[500 · tidak ada booking parsial]
+    H -. Respons terputus .-> U[Hasil tidak pasti bagi klien]
+```
 
-Jika commit berhasil tetapi koneksi terputus sebelum respons diterima, klien mungkin tidak tahu apakah transaksi sudah tersimpan. Untuk penggunaan produksi, tambahkan idempotency key agar retry tidak membuat booking duplikat.
+**Jaminan:** insert apa pun yang gagal membatalkan seluruh transaksi; booking tidak tertinggal tanpa item atau pembayaran. ID dibuat sebelum penulisan. Jika commit sukses tetapi respons hilang, retry dapat menggandakan booking—gunakan **idempotency key** untuk produksi.
 
-### Transfer booking lintas shard dengan Saga
+### Transfer booking lintas shard · Saga
 
-`POST /bookings/transfer` menerima `source_customer_id`, `target_customer_id`, dan `booking_id` dalam JSON. Kedua customer harus berbeda dan benar-benar dipetakan Citus ke shard berbeda (diperiksa dengan `get_shard_id_for_distribution_column`); booking sumber harus ada dan belum berstatus `cancelled`. Endpoint mempertahankan `booking_id`, item, status booking, serta riwayat pembayaran/provider reference ketika memindahkan kepemilikan ke customer tujuan. Endpoint tidak memanggil payment provider dan tidak melakukan charge/refund.
-
-Contoh body:
+`POST /bookings/transfer` membutuhkan customer berbeda pada shard Citus berbeda dan booking sumber yang ada serta belum `cancelled`. `booking_id`, item, status, dan riwayat pembayaran/provider reference dipertahankan. Transfer tidak melakukan charge/refund.
 
 ```json
 {
@@ -79,18 +93,32 @@ Contoh body:
 }
 ```
 
-Saga memakai transaksi lokal terpisah untuk shard sumber dan tujuan; tidak ada transaksi database yang menahan lock lintas shard:
+Setiap shard memakai transaksi lokal sendiri—**tidak ada transaksi/lock lintas shard**.
 
-1. Pastikan source dan target benar-benar berada di shard berbeda, lalu baca snapshot booking, item, dan pembayaran dari customer sumber.
-2. Buat booking tujuan berstatus sementara `cancelled` beserta itemnya dalam satu transaksi lokal. Bila gagal, transaksi ini rollback dan sumber belum berubah.
-3. Ubah booking sumber menjadi `cancelled` dalam transaksi lokal tersendiri. Update bersyarat pada status awal agar perubahan bersamaan tidak ditimpa.
-4. Salin pembayaran ke tujuan lalu pulihkan status booking asal dalam transaksi lokal tujuan.
+```mermaid
+flowchart TD
+    A[Validasi shard & booking sumber] --> B[Baca snapshot sumber]
+    B --> C[Shard tujuan: salin booking sebagai cancelled + items]
+    C -->|Gagal · rollback lokal| N[500 · sumber tetap aktif]
+    C --> D[Shard sumber: ubah status menjadi cancelled]
+    D -->|Gagal / hasil commit tak pasti| K[Hapus salinan tujuan]
+    D -->|Berhasil| E[Shard tujuan: salin payments + aktifkan booking]
+    E -->|Gagal| K
+    E -->|Berhasil| S[200 · tujuan aktif, sumber cancelled untuk audit]
+    K -->|Berhasil| L[Pulihkan status sumber]
+    L -->|Berhasil| M[500 · kondisi bisnis dipulihkan]
+    L -->|Gagal| R[500 · rekonsiliasi manual wajib]
+    K -->|Gagal| R
+```
 
-Jika langkah 3 gagal, API menghapus salinan tujuan lalu mencoba memulihkan status sumber (termasuk jika hasil commit sumber tidak pasti). Jika langkah 4 gagal, API lebih dulu menghapus booking/item/pembayaran tujuan, baru memulihkan status sumber. Urutan ini mencegah dua salinan aktif bila penghapusan tujuan gagal. Bila seluruh kompensasi berhasil, kondisi bisnis kembali ke sumber seperti semula; request tetap mengembalikan HTTP `500` karena transfer tidak selesai. Bila kompensasi gagal, API mengembalikan HTTP `500` dengan pesan bahwa rekonsiliasi manual diperlukan. Dalam keadaan itu, periksa kedua customer menggunakan `booking_id` sebelum retry.
+**Kompensasi:** hapus booking/item/payment tujuan **lebih dulu**, lalu pulihkan sumber. Ini mencegah dua salinan aktif bila penghapusan gagal. Jika kompensasi gagal, periksa kedua shard dengan `booking_id` sebelum retry. Saga tidak punya ledger/outbox persisten; proses tidak otomatis dilanjutkan setelah API berhenti, dan salinan tujuan sementara berstatus `cancelled` selama transfer.
 
-Jika berhasil seluruhnya, sumber tetap tersimpan sebagai `cancelled` untuk audit dan tujuan memiliki booking aktif dengan status semula. Respons `200 OK` berisi `source_customer_id`, `target_customer_id`, `booking_id`, dan `status`. Request tidak valid mengembalikan `400`, booking sumber tidak ditemukan `404`, dan booking yang sudah dibatalkan/berubah atau source-target berada pada shard yang sama `409`.
-
-Karena tidak ada saga ledger/outbox persisten di skema saat ini, kompensasi yang gagal membutuhkan rekonsiliasi operator; proses tidak otomatis dilanjutkan setelah API berhenti. Ada juga jendela singkat saat salinan tujuan masih `cancelled` sebelum langkah finalisasi. Ini adalah Saga sinkron untuk demonstrasi, bukan workflow durable untuk produksi.
+| Kondisi | Hasil |
+| --- | --- |
+| Transfer selesai | `200 OK` · sumber `cancelled`, tujuan aktif |
+| Request tidak valid / booking sumber tak ditemukan | `400` / `404` |
+| Shard sama atau booking berubah/dibatalkan | `409` |
+| Langkah transfer gagal | `500` · kompensasi; mungkin perlu rekonsiliasi manual |
 
 ## Test
 
