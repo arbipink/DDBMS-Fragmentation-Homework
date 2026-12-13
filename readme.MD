@@ -66,3 +66,14 @@ podman compose up -d
 ```
 
 > **Peringatan:** `podman compose down -v` menghapus permanen seluruh data coordinator dan worker. Seed demo akan dimuat ulang saat cluster dimulai kembali.
+
+## Kalau gak mau ribet
+pertama jika belum menjalankan `chmod +x ./start.sh`, jalankan
+```sh
+chmod +x ./start.sh
+```
+lalu jalankan
+```sh
+./start.sh
+```
+untuk menghentikan dan membersihkan cluster cukup tekan `Ctrl+C`.
