@@ -1,0 +1,85 @@
+services:
+  coordinator:
+    image: citusdata/citus:12.1.6
+    command: ["postgres", "-c", "shared_preload_libraries=citus"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ticketing_dev_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-ticketing}
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - coordinator_data:/var/lib/postgresql/data
+    #  - ./init/01-ticketing.sql:/docker-entrypoint-initdb.d/01-ticketing.sql:ro
+    #  - ./init/02-seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    depends_on:
+      worker1:
+        condition: service_healthy
+      worker2:
+        condition: service_healthy
+      worker3:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker1:
+    image: citusdata/citus:12.1.6
+    command: ["postgres", "-c", "shared_preload_libraries=citus"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ticketing_dev_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-ticketing}
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - worker1_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker2:
+    image: citusdata/citus:12.1.6
+    command: ["postgres", "-c", "shared_preload_libraries=citus"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ticketing_dev_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-ticketing}
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - worker2_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker3:
+    image: citusdata/citus:12.1.6
+    command: ["postgres", "-c", "shared_preload_libraries=citus"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ticketing_dev_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-ticketing}
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - worker3_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  coordinator_data:
+  worker1_data:
+  worker2_data:
+  worker3_data:

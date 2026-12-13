@@ -1,0 +1,38 @@
+package model
+
+import "time"
+
+type Event struct {
+	EventID  string    `gorm:"column:event_id;type:uuid;primaryKey" json:"event_id"`
+	Title    string    `gorm:"column:title" json:"title"`
+	Venue    string    `gorm:"column:venue" json:"venue"`
+	StartsAt time.Time `gorm:"column:starts_at" json:"starts_at"`
+}
+
+func (Event) TableName() string { return "events" }
+
+type TicketType struct {
+	TicketTypeID string  `gorm:"column:ticket_type_id;type:uuid;primaryKey" json:"ticket_type_id"`
+	EventID      string  `gorm:"column:event_id;type:uuid" json:"event_id"`
+	Name         string  `gorm:"column:name" json:"name"`
+	Price        float64 `gorm:"column:price" json:"price"`
+	Capacity     int     `gorm:"column:capacity" json:"capacity"`
+}
+
+func (TicketType) TableName() string { return "ticket_types" }
+
+type Booking struct {
+	CustomerID string    `gorm:"column:customer_id;type:uuid;primaryKey" json:"customer_id"`
+	BookingID  string    `gorm:"column:booking_id;type:uuid;primaryKey" json:"booking_id"`
+	Status     string    `gorm:"column:status" json:"status"`
+	CreatedAt  time.Time `gorm:"column:created_at" json:"created_at"`
+}
+
+func (Booking) TableName() string { return "bookings" }
+
+type BookingSummary struct {
+	Total     int64 `json:"total"`
+	Paid      int64 `json:"paid"`
+	Pending   int64 `json:"pending"`
+	Cancelled int64 `json:"cancelled"`
+}
