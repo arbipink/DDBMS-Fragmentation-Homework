@@ -205,18 +205,13 @@ API memakai `net/http`, GORM, dan pola model-repository-service-handler. Semua q
 
 Prasyarat tambahan: Go 1.22 atau lebih baru. Setelah cluster database berjalan, jalankan API dari direktori proyek:
 
+Pastikan `.env` berisi konfigurasi API dan database (`APP_PORT`, `DB_HOST`, `DB_PORT`, `DB_SSLMODE`, `POSTGRES_DB`, `POSTGRES_USER`, dan `POSTGRES_PASSWORD`). Jalankan API dari direktori proyek:
+
 ```sh
-export DB_HOST=localhost
-export DB_PORT=5432
-export DB_USER=postgres
-export DB_PASSWORD=ticketing_dev_only_change_me
-export DB_NAME=ticketing
-export APP_PORT=8080
-go mod tidy
 go run .
 ```
 
-Sesuaikan variabel database dengan `.env` (terutama `DB_PORT` bila port coordinator diubah). API mendengarkan di `http://localhost:8080` secara default.
+API memuat `.env` saat startup; variabel environment yang sudah disetel di shell tetap diprioritaskan. API mendengarkan pada port yang ditentukan oleh `APP_PORT`.
 
 ### Endpoint
 
