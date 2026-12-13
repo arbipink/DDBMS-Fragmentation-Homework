@@ -62,6 +62,25 @@ type CreateBookingRequest struct {
 	Items      []BookingItemInput `json:"items"`
 }
 
+type TransferBookingRequest struct {
+	SourceCustomerID string `json:"source_customer_id"`
+	TargetCustomerID string `json:"target_customer_id"`
+	BookingID        string `json:"booking_id"`
+}
+
+type BookingTransferSnapshot struct {
+	Booking  Booking
+	Items    []BookingItem
+	Payments []Payment
+}
+
+type BookingTransferResult struct {
+	SourceCustomerID string `json:"source_customer_id"`
+	TargetCustomerID string `json:"target_customer_id"`
+	BookingID        string `json:"booking_id"`
+	Status           string `json:"status"`
+}
+
 type BookingSummary struct {
 	Total     int64 `json:"total"`
 	Paid      int64 `json:"paid"`

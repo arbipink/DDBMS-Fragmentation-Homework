@@ -2,12 +2,14 @@ package repository
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math"
 
 	"ticketing-api/internal/model"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository struct {
@@ -73,6 +75,136 @@ func (r *Repository) CreateBooking(request model.CreateBookingRequest) (model.Bo
 		return tx.Create(&payment).Error
 	})
 	return booking, err
+}
+
+func (r *Repository) CustomersOnDifferentShards(sourceCustomerID, targetCustomerID string) (bool, error) {
+	var sourceShardID, targetShardID int64
+	row := r.db.Raw(`
+		SELECT
+			get_shard_id_for_distribution_column('bookings', ?::uuid),
+			get_shard_id_for_distribution_column('bookings', ?::uuid)
+	`, sourceCustomerID, targetCustomerID).Row()
+	if err := row.Scan(&sourceShardID, &targetShardID); err != nil {
+		return false, err
+	}
+	return sourceShardID != targetShardID, nil
+}
+
+func (r *Repository) GetBookingTransferSnapshot(customerID, bookingID string) (model.BookingTransferSnapshot, error) {
+	var snapshot model.BookingTransferSnapshot
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("customer_id = ? AND booking_id = ?", customerID, bookingID).
+			First(&snapshot.Booking).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.ErrBookingNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if snapshot.Booking.Status == "cancelled" {
+			return model.ErrBookingNotTransferable
+		}
+		if err := tx.Where("customer_id = ? AND booking_id = ?", customerID, bookingID).
+			Find(&snapshot.Items).Error; err != nil {
+			return err
+		}
+		return tx.Where("customer_id = ? AND booking_id = ?", customerID, bookingID).
+			Find(&snapshot.Payments).Error
+	})
+	return snapshot, err
+}
+
+func (r *Repository) StageBookingTransfer(targetCustomerID string, snapshot model.BookingTransferSnapshot) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		booking := snapshot.Booking
+		booking.CustomerID = targetCustomerID
+		booking.Status = "cancelled"
+		if err := tx.Create(&booking).Error; err != nil {
+			return err
+		}
+		for _, item := range snapshot.Items {
+			item.CustomerID = targetCustomerID
+			if err := tx.Create(&item).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *Repository) CancelSourceBooking(customerID, bookingID, expectedStatus string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.Booking{}).
+			Where("customer_id = ? AND booking_id = ? AND status = ?", customerID, bookingID, expectedStatus).
+			Update("status", "cancelled")
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return model.ErrBookingChanged
+		}
+		return nil
+	})
+}
+
+func (r *Repository) FinalizeBookingTransfer(targetCustomerID string, snapshot model.BookingTransferSnapshot) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		for _, payment := range snapshot.Payments {
+			payment.CustomerID = targetCustomerID
+			if err := tx.Create(&payment).Error; err != nil {
+				return err
+			}
+		}
+		result := tx.Model(&model.Booking{}).
+			Where("customer_id = ? AND booking_id = ? AND status = ?", targetCustomerID, snapshot.Booking.BookingID, "cancelled").
+			Update("status", snapshot.Booking.Status)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return model.ErrBookingChanged
+		}
+		return nil
+	})
+}
+
+func (r *Repository) RestoreSourceBooking(customerID, bookingID, originalStatus string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.Booking{}).
+			Where("customer_id = ? AND booking_id = ? AND status = ?", customerID, bookingID, "cancelled").
+			Update("status", originalStatus)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 1 {
+			return nil
+		}
+
+		var booking model.Booking
+		if err := tx.Where("customer_id = ? AND booking_id = ?", customerID, bookingID).First(&booking).Error; err != nil {
+			return err
+		}
+		if booking.Status == originalStatus {
+			return nil
+		}
+		return model.ErrBookingChanged
+	})
+}
+
+func (r *Repository) DeleteBookingTransfer(targetCustomerID, bookingID string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("customer_id = ? AND booking_id = ?", targetCustomerID, bookingID).
+			Delete(&model.Payment{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("customer_id = ? AND booking_id = ?", targetCustomerID, bookingID).
+			Delete(&model.BookingItem{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("customer_id = ? AND booking_id = ?", targetCustomerID, bookingID).
+			Delete(&model.Booking{}).Error
+	})
 }
 
 func newUUID() (string, error) {

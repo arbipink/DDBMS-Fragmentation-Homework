@@ -12,16 +12,25 @@ import (
 )
 
 type fakeService struct {
-	booking model.Booking
-	err     error
-	request model.CreateBookingRequest
-	calls   int
+	booking       model.Booking
+	transfer      model.BookingTransferResult
+	err           error
+	request       model.CreateBookingRequest
+	transferReq   model.TransferBookingRequest
+	calls         int
+	transferCalls int
 }
 
 func (f *fakeService) CreateBooking(request model.CreateBookingRequest) (model.Booking, error) {
 	f.calls++
 	f.request = request
 	return f.booking, f.err
+}
+
+func (f *fakeService) TransferBooking(request model.TransferBookingRequest) (model.BookingTransferResult, error) {
+	f.transferCalls++
+	f.transferReq = request
+	return f.transfer, f.err
 }
 
 func (f *fakeService) ListBookingsByCustomer(string) ([]model.Booking, error) {
@@ -79,6 +88,62 @@ func TestCreateBookingFailure(t *testing.T) {
 	}
 	if strings.Contains(res.Body.String(), "insert payment failed") {
 		t.Fatalf("internal error leaked in response: %s", res.Body.String())
+	}
+}
+
+func TestTransferBookingSuccess(t *testing.T) {
+	const body = `{"source_customer_id":"387dc94c-8a19-2de1-70b3-414e3fdb4265","target_customer_id":"12345678-8a19-2de1-70b3-414e3fdb4265","booking_id":"6b9986a3-938b-4bfb-84e2-234a0c428561"}`
+	service := &fakeService{transfer: model.BookingTransferResult{
+		SourceCustomerID: "387dc94c-8a19-2de1-70b3-414e3fdb4265",
+		TargetCustomerID: "12345678-8a19-2de1-70b3-414e3fdb4265",
+		BookingID:        "6b9986a3-938b-4bfb-84e2-234a0c428561",
+		Status:           "paid",
+	}}
+	req := httptest.NewRequest(http.MethodPost, "/bookings/transfer", strings.NewReader(body))
+	res := httptest.NewRecorder()
+
+	New(service).ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", res.Code, http.StatusOK, res.Body.String())
+	}
+	if service.transferCalls != 1 || service.transferReq.SourceCustomerID == "" || service.transferReq.TargetCustomerID == "" {
+		t.Fatalf("unexpected transfer service call: %+v", service.transferReq)
+	}
+	if !strings.Contains(res.Body.String(), `"target_customer_id":"12345678-8a19-2de1-70b3-414e3fdb4265"`) {
+		t.Fatalf("response does not contain transfer result: %s", res.Body.String())
+	}
+}
+
+func TestTransferBookingReportsCompensationFailure(t *testing.T) {
+	const body = `{"source_customer_id":"387dc94c-8a19-2de1-70b3-414e3fdb4265","target_customer_id":"12345678-8a19-2de1-70b3-414e3fdb4265","booking_id":"6b9986a3-938b-4bfb-84e2-234a0c428561"}`
+	service := &fakeService{err: model.ErrTransferNeedsRecovery}
+	req := httptest.NewRequest(http.MethodPost, "/bookings/transfer", strings.NewReader(body))
+	res := httptest.NewRecorder()
+
+	New(service).ServeHTTP(res, req)
+
+	if res.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body: %s", res.Code, http.StatusInternalServerError, res.Body.String())
+	}
+	if !strings.Contains(res.Body.String(), "manual reconciliation is required") {
+		t.Fatalf("response should indicate manual reconciliation: %s", res.Body.String())
+	}
+}
+
+func TestTransferBookingRejectsSameCustomer(t *testing.T) {
+	const body = `{"source_customer_id":"387dc94c-8a19-2de1-70b3-414e3fdb4265","target_customer_id":"387dc94c-8a19-2de1-70b3-414e3fdb4265","booking_id":"6b9986a3-938b-4bfb-84e2-234a0c428561"}`
+	service := &fakeService{}
+	req := httptest.NewRequest(http.MethodPost, "/bookings/transfer", strings.NewReader(body))
+	res := httptest.NewRecorder()
+
+	New(service).ServeHTTP(res, req)
+
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", res.Code, http.StatusBadRequest)
+	}
+	if service.transferCalls != 0 {
+		t.Fatal("TransferBooking called for identical source and target")
 	}
 }
 
