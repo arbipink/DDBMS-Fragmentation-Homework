@@ -21,8 +21,14 @@ Periksa konfigurasi di `.env`, terutama `DB_PORT`. Port coordinator default dapa
 podman compose up -d
 podman compose ps
 ```
+Tunggu sampai semua service berstatus `Up`/`healthy` sebelum menggunakan database.
 
-Pada inisialisasi pertama, Compose membuat database `ticketing`, mendaftarkan worker, membuat skema, dan memuat seed demo. Script init hanya dijalankan otomatis ketika volume PostgreSQL masih kosong. Tunggu sampai semua service berstatus `Up`/`healthy` sebelum menggunakan database.
+Jalankan untuk membuat database dan seed data:
+
+```sh
+podman exec -i ddbms-fragmentation-homework-coordinator-1 psql -U postgres -d ticketing < ./init/01-ticketing.sql
+podman exec -i ddbms-fragmentation-homework-coordinator-1 psql -U postgres -d ticketing < ./init/02-seed.sql
+```
 
 Untuk memeriksa worker yang aktif:
 
