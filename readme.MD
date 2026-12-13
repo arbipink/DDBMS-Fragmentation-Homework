@@ -162,25 +162,20 @@ podman compose up -d
 ```
 
 Tunggu sampai semua service berstatus `Up`/`healthy`.
-
-```sh
-podman compose ps
-```
-
-Jalankan untuk membuat database dan seed data:
-
-```sh
-podman compose exec coordinator psql -U postgres -d ticketing -f /docker-entrypoint-initdb.d/01-ticketing.sql
-podman compose exec coordinator psql -U postgres -d ticketing -f /docker-entrypoint-initdb.d/02-seed.sql
-```
-
 Perintah pertama kali mengunduh image; tunggu sampai health check worker dan coordinator selesai. Periksa statusnya:
 
 ```sh
 podman compose ps
 ```
-
 Semua service seharusnya berstatus `Up`/`healthy`. Jika port `5432` sudah dipakai, ubah `DB_PORT` di `.env` (misalnya menjadi `55432`) lalu jalankan kembali Compose.
+
+
+Jalankan untuk membuat database dan seed data:
+
+```sh
+podman exec -i ddbms-fragmentation-homework-coordinator-1 psql -U postgres -d ticketing < ./init/01-ticketing.sql
+podman exec -i ddbms-fragmentation-homework-coordinator-1 psql -U postgres -d ticketing < ./init/02-seed.sql
+```
 
 ## Memeriksa cluster dan skema
 
