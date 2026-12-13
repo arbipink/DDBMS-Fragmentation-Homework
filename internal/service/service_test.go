@@ -15,25 +15,18 @@ const (
 )
 
 type fakeTransferRepository struct {
-	differentShards bool
-	shardErr        error
-	snapshot        model.BookingTransferSnapshot
-	snapshotErr     error
-	stageErr        error
-	cancelErr       error
-	finalizeErr     error
-	restoreErr      error
-	deleteErr       error
-	calls           []string
+	snapshot    model.BookingTransferSnapshot
+	snapshotErr error
+	stageErr    error
+	cancelErr   error
+	finalizeErr error
+	restoreErr  error
+	deleteErr   error
+	calls       []string
 }
 
 func (f *fakeTransferRepository) CreateBooking(model.CreateBookingRequest) (model.Booking, error) {
 	return model.Booking{}, nil
-}
-
-func (f *fakeTransferRepository) CustomersOnDifferentShards(string, string) (bool, error) {
-	f.calls = append(f.calls, "shard-check")
-	return f.differentShards, f.shardErr
 }
 
 func (f *fakeTransferRepository) GetBookingTransferSnapshot(string, string) (model.BookingTransferSnapshot, error) {
@@ -80,23 +73,8 @@ func (f *fakeTransferRepository) ListTicketTypes(string) ([]model.TicketType, er
 	return nil, nil
 }
 
-func TestTransferBookingRejectsSameShard(t *testing.T) {
-	repository := &fakeTransferRepository{}
-	_, err := New(repository).TransferBooking(model.TransferBookingRequest{
-		SourceCustomerID: sagaSourceCustomer,
-		TargetCustomerID: sagaTargetCustomer,
-		BookingID:        sagaBookingID,
-	})
-	if !errors.Is(err, model.ErrCustomersOnSameShard) {
-		t.Fatalf("error = %v, want ErrCustomersOnSameShard", err)
-	}
-	if !reflect.DeepEqual(repository.calls, []string{"shard-check"}) {
-		t.Fatalf("unexpected calls for same-shard transfer: %v", repository.calls)
-	}
-}
-
 func TestTransferBookingSagaSuccess(t *testing.T) {
-	repository := &fakeTransferRepository{differentShards: true, snapshot: model.BookingTransferSnapshot{
+	repository := &fakeTransferRepository{snapshot: model.BookingTransferSnapshot{
 		Booking: model.Booking{CustomerID: sagaSourceCustomer, BookingID: sagaBookingID, Status: "paid"},
 	}}
 	request := model.TransferBookingRequest{
@@ -109,7 +87,7 @@ func TestTransferBookingSagaSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TransferBooking returned error: %v", err)
 	}
-	wantCalls := []string{"shard-check", "snapshot", "stage-target", "cancel-source", "finalize-target"}
+	wantCalls := []string{"snapshot", "stage-target", "cancel-source", "finalize-target"}
 	if !reflect.DeepEqual(repository.calls, wantCalls) {
 		t.Fatalf("Saga calls = %v, want %v", repository.calls, wantCalls)
 	}
@@ -120,9 +98,8 @@ func TestTransferBookingSagaSuccess(t *testing.T) {
 
 func TestTransferBookingCompensatesFailedSourceCancellation(t *testing.T) {
 	repository := &fakeTransferRepository{
-		differentShards: true,
-		snapshot:        model.BookingTransferSnapshot{Booking: model.Booking{Status: "paid"}},
-		cancelErr:       errors.New("source cancellation failed"),
+		snapshot:  model.BookingTransferSnapshot{Booking: model.Booking{Status: "paid"}},
+		cancelErr: errors.New("source cancellation failed"),
 	}
 	_, err := New(repository).TransferBooking(model.TransferBookingRequest{
 		SourceCustomerID: sagaSourceCustomer,
@@ -132,7 +109,7 @@ func TestTransferBookingCompensatesFailedSourceCancellation(t *testing.T) {
 	if err == nil || errors.Is(err, ErrTransferNeedsRecovery) {
 		t.Fatalf("error = %v, want source failure with successful compensation", err)
 	}
-	wantCalls := []string{"shard-check", "snapshot", "stage-target", "cancel-source", "delete-target", "restore-source"}
+	wantCalls := []string{"snapshot", "stage-target", "cancel-source", "delete-target", "restore-source"}
 	if !reflect.DeepEqual(repository.calls, wantCalls) {
 		t.Fatalf("Saga calls = %v, want %v", repository.calls, wantCalls)
 	}
@@ -140,9 +117,8 @@ func TestTransferBookingCompensatesFailedSourceCancellation(t *testing.T) {
 
 func TestTransferBookingCompensatesFailedFinalization(t *testing.T) {
 	repository := &fakeTransferRepository{
-		differentShards: true,
-		snapshot:        model.BookingTransferSnapshot{Booking: model.Booking{Status: "paid"}},
-		finalizeErr:     errors.New("destination payment insert failed"),
+		snapshot:    model.BookingTransferSnapshot{Booking: model.Booking{Status: "paid"}},
+		finalizeErr: errors.New("destination payment insert failed"),
 	}
 	_, err := New(repository).TransferBooking(model.TransferBookingRequest{
 		SourceCustomerID: sagaSourceCustomer,
@@ -152,7 +128,7 @@ func TestTransferBookingCompensatesFailedFinalization(t *testing.T) {
 	if err == nil || errors.Is(err, ErrTransferNeedsRecovery) {
 		t.Fatalf("error = %v, want original failure with successful compensation", err)
 	}
-	wantCalls := []string{"shard-check", "snapshot", "stage-target", "cancel-source", "finalize-target", "delete-target", "restore-source"}
+	wantCalls := []string{"snapshot", "stage-target", "cancel-source", "finalize-target", "delete-target", "restore-source"}
 	if !reflect.DeepEqual(repository.calls, wantCalls) {
 		t.Fatalf("Saga calls = %v, want %v", repository.calls, wantCalls)
 	}
@@ -160,10 +136,9 @@ func TestTransferBookingCompensatesFailedFinalization(t *testing.T) {
 
 func TestTransferBookingFlagsFailedCompensation(t *testing.T) {
 	repository := &fakeTransferRepository{
-		differentShards: true,
-		snapshot:        model.BookingTransferSnapshot{Booking: model.Booking{Status: "paid"}},
-		finalizeErr:     errors.New("destination activation failed"),
-		restoreErr:      errors.New("source restore failed"),
+		snapshot:    model.BookingTransferSnapshot{Booking: model.Booking{Status: "paid"}},
+		finalizeErr: errors.New("destination activation failed"),
+		restoreErr:  errors.New("source restore failed"),
 	}
 	_, err := New(repository).TransferBooking(model.TransferBookingRequest{
 		SourceCustomerID: sagaSourceCustomer,
@@ -173,7 +148,7 @@ func TestTransferBookingFlagsFailedCompensation(t *testing.T) {
 	if !errors.Is(err, ErrTransferNeedsRecovery) {
 		t.Fatalf("error = %v, want ErrTransferNeedsRecovery", err)
 	}
-	wantCalls := []string{"shard-check", "snapshot", "stage-target", "cancel-source", "finalize-target", "delete-target", "restore-source"}
+	wantCalls := []string{"snapshot", "stage-target", "cancel-source", "finalize-target", "delete-target", "restore-source"}
 	if !reflect.DeepEqual(repository.calls, wantCalls) {
 		t.Fatalf("Saga calls = %v, want %v", repository.calls, wantCalls)
 	}

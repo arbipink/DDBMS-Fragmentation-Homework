@@ -77,19 +77,6 @@ func (r *Repository) CreateBooking(request model.CreateBookingRequest) (model.Bo
 	return booking, err
 }
 
-func (r *Repository) CustomersOnDifferentShards(sourceCustomerID, targetCustomerID string) (bool, error) {
-	var sourceShardID, targetShardID int64
-	row := r.db.Raw(`
-		SELECT
-			get_shard_id_for_distribution_column('bookings', ?::uuid),
-			get_shard_id_for_distribution_column('bookings', ?::uuid)
-	`, sourceCustomerID, targetCustomerID).Row()
-	if err := row.Scan(&sourceShardID, &targetShardID); err != nil {
-		return false, err
-	}
-	return sourceShardID != targetShardID, nil
-}
-
 func (r *Repository) GetBookingTransferSnapshot(customerID, bookingID string) (model.BookingTransferSnapshot, error) {
 	var snapshot model.BookingTransferSnapshot
 	err := r.db.Transaction(func(tx *gorm.DB) error {

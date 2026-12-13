@@ -8,7 +8,6 @@ import (
 
 type repository interface {
 	CreateBooking(request model.CreateBookingRequest) (model.Booking, error)
-	CustomersOnDifferentShards(sourceCustomerID, targetCustomerID string) (bool, error)
 	GetBookingTransferSnapshot(customerID, bookingID string) (model.BookingTransferSnapshot, error)
 	StageBookingTransfer(targetCustomerID string, snapshot model.BookingTransferSnapshot) error
 	CancelSourceBooking(customerID, bookingID, expectedStatus string) error
@@ -36,14 +35,6 @@ func (s *Service) CreateBooking(request model.CreateBookingRequest) (model.Booki
 }
 
 func (s *Service) TransferBooking(request model.TransferBookingRequest) (model.BookingTransferResult, error) {
-	differentShards, err := s.repository.CustomersOnDifferentShards(request.SourceCustomerID, request.TargetCustomerID)
-	if err != nil {
-		return model.BookingTransferResult{}, err
-	}
-	if !differentShards {
-		return model.BookingTransferResult{}, model.ErrCustomersOnSameShard
-	}
-
 	snapshot, err := s.repository.GetBookingTransferSnapshot(request.SourceCustomerID, request.BookingID)
 	if err != nil {
 		return model.BookingTransferResult{}, err

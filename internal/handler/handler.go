@@ -87,7 +87,7 @@ func (h *Handler) transferBooking(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, model.ErrBookingNotFound):
 			writeError(w, http.StatusNotFound, "booking not found")
-		case errors.Is(err, model.ErrBookingNotTransferable), errors.Is(err, model.ErrBookingChanged), errors.Is(err, model.ErrCustomersOnSameShard):
+		case errors.Is(err, model.ErrBookingNotTransferable), errors.Is(err, model.ErrBookingChanged):
 			writeError(w, http.StatusConflict, "booking cannot be transferred")
 		case errors.Is(err, bookingservice.ErrTransferNeedsRecovery):
 			writeError(w, http.StatusInternalServerError, "transfer compensation failed; manual reconciliation is required")
