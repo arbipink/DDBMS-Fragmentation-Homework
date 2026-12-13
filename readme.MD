@@ -208,6 +208,7 @@ Prasyarat tambahan: Go 1.22 atau lebih baru. Setelah cluster database berjalan, 
 Pastikan `.env` berisi konfigurasi API dan database (`APP_PORT`, `DB_HOST`, `DB_PORT`, `DB_SSLMODE`, `POSTGRES_DB`, `POSTGRES_USER`, dan `POSTGRES_PASSWORD`). Jalankan API dari direktori proyek:
 
 ```sh
+go mod tidy
 go run .
 ```
 
