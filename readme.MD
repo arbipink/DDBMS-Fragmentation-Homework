@@ -218,6 +218,7 @@ API memuat `.env` saat startup; variabel environment yang sudah disetel di shell
 
 | Method | Endpoint | Keterangan |
 | --- | --- | --- |
+| `POST` | `/bookings` | Membuat pemesanan, item, dan pembayaran pending dalam satu transaksi database. |
 | `GET` | `/customers/{customer_id}/bookings` | Query pemesanan milik satu pelanggan. Filter `customer_id` adalah kunci shard, sehingga Citus dapat melakukan shard pruning dan mengarahkan query ke shard yang relevan. |
 | `GET` | `/bookings/summary` | Ringkasan total pemesanan dan jumlah berdasarkan status. Query agregasi global ini memerlukan scatter-gather lintas shard oleh Citus. |
 | `GET` | `/events` | Daftar seluruh acara dari reference table. |
@@ -226,13 +227,30 @@ API memuat `.env` saat startup; variabel environment yang sudah disetel di shell
 Contoh request:
 
 ```sh
+curl -X POST http://localhost:8080/bookings \
+  -H 'Content-Type: application/json' \
+  -d '{"customer_id":"387dc94c-8a19-2de1-70b3-414e3fdb4265","items":[{"ticket_type_id":"e12194b1-292c-4d6b-86a0-4001d3fc27db","quantity":2}]}'
 curl http://localhost:8080/customers/387dc94c-8a19-2de1-70b3-414e3fdb4265/bookings
 curl http://localhost:8080/bookings/summary
 curl http://localhost:8080/events
 curl 'http://localhost:8080/ticket-types?event_id=e12194b1-292c-4d6b-86a0-4001d3fc27db'
 ```
 
-Semua respons sukses berupa JSON. Ringkasan pemesanan memiliki bentuk seperti `{"total":200,"paid":100,"pending":100,"cancelled":0}`. Kesalahan validasi UUID mengembalikan HTTP `400`; kegagalan query mengembalikan HTTP `500` dengan pesan umum.
+Semua respons sukses berupa JSON. Ringkasan pemesanan memiliki bentuk seperti `{"total":200,"paid":100,"pending":100,"cancelled":0}`. `POST /bookings` menerima `customer_id` UUID dan `items` berisi 1–50 objek dengan `ticket_type_id` UUID serta `quantity` positif. Satu jenis tiket hanya boleh muncul sekali. Respons sukses `201 Created` berisi booking berstatus `pending`; jumlah harga dihitung dari harga katalog saat transaksi berlangsung, bukan dari harga kiriman klien. Request tidak valid mengembalikan HTTP `400`; kegagalan query/penyimpanan mengembalikan HTTP `500` dengan pesan umum.
+
+### Keamanan transaksi `POST /bookings`
+
+Repository menjalankan pembuatan booking di dalam satu transaksi GORM (`db.Transaction`). Di dalam transaksi, API membaca harga tiket dari `ticket_types`, lalu menulis `bookings`, seluruh `booking_items`, dan satu `payments` berstatus `pending`. ID dibuat sebelum penulisan. Setiap error query/insert dikembalikan dari callback transaksi, sehingga GORM membatalkan transaksi dengan `ROLLBACK`; hanya jika semua langkah berhasil transaksi di-`COMMIT`. Dengan demikian tidak ada booking tanpa item/pembayaran akibat kegagalan di tengah alur.
+
+Semua tabel transaksi memakai `customer_id` yang sama. Karena tabel-tabel tersebut colocated pada shard pelanggan yang sama, transaksi diarahkan ke shard yang sama di Citus; kendala foreign key tetap memvalidasi customer, booking, dan jenis tiket. Endpoint ini belum memanggil payment provider eksternal—record pembayaran hanya dibuat dengan status `pending`. Jika commit sukses tetapi koneksi terputus sebelum respons diterima klien, hasil commit dapat tidak diketahui oleh klien; untuk penggunaan produksi, tambahkan idempotency key agar retry tidak membuat pemesanan duplikat.
+
+Test endpoint dan repository dapat dijalankan dengan:
+
+```sh
+go test ./...
+```
+
+Test repository memverifikasi jalur `COMMIT` saat semua insert berhasil serta `ROLLBACK` ketika insert item gagal setelah booking sempat ditulis. Test handler juga memverifikasi respons sukses, error penyimpanan, dan validasi request.
 
 ## Menghentikan dan menghapus data
 

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -10,6 +11,7 @@ import (
 )
 
 type service interface {
+	CreateBooking(request model.CreateBookingRequest) (model.Booking, error)
 	ListBookingsByCustomer(customerID string) ([]model.Booking, error)
 	GetBookingSummary() (model.BookingSummary, error)
 	ListEvents() ([]model.Event, error)
@@ -30,6 +32,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(r.URL.Path, "/")
 
 	switch {
+	case path == "bookings":
+		h.onlyPost(w, r, h.createBooking)
 	case path == "events":
 		h.onlyGet(w, r, h.listEvents)
 	case path == "ticket-types":
@@ -41,6 +45,60 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (h *Handler) onlyPost(w http.ResponseWriter, r *http.Request, fn http.HandlerFunc) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	fn(w, r)
+}
+
+func (h *Handler) createBooking(w http.ResponseWriter, r *http.Request) {
+	var request model.CreateBookingRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON request")
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "request must contain a single JSON object")
+		return
+	}
+	if !uuidPattern.MatchString(request.CustomerID) {
+		writeError(w, http.StatusBadRequest, "customer_id must be a UUID")
+		return
+	}
+	if len(request.Items) == 0 || len(request.Items) > 50 {
+		writeError(w, http.StatusBadRequest, "items must contain between 1 and 50 entries")
+		return
+	}
+	seen := make(map[string]struct{}, len(request.Items))
+	for _, item := range request.Items {
+		if !uuidPattern.MatchString(item.TicketTypeID) {
+			writeError(w, http.StatusBadRequest, "ticket_type_id must be a UUID")
+			return
+		}
+		if item.Quantity < 1 {
+			writeError(w, http.StatusBadRequest, "quantity must be greater than zero")
+			return
+		}
+		if _, exists := seen[item.TicketTypeID]; exists {
+			writeError(w, http.StatusBadRequest, "ticket_type_id values must be unique")
+			return
+		}
+		seen[item.TicketTypeID] = struct{}{}
+	}
+
+	booking, err := h.service.CreateBooking(request)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create booking")
+		return
+	}
+	writeJSON(w, http.StatusCreated, booking)
 }
 
 func (h *Handler) onlyGet(w http.ResponseWriter, r *http.Request, fn http.HandlerFunc) {

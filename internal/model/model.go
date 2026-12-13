@@ -30,6 +30,38 @@ type Booking struct {
 
 func (Booking) TableName() string { return "bookings" }
 
+type BookingItem struct {
+	CustomerID   string  `gorm:"column:customer_id;type:uuid;primaryKey" json:"customer_id"`
+	BookingID    string  `gorm:"column:booking_id;type:uuid;primaryKey" json:"booking_id"`
+	TicketTypeID string  `gorm:"column:ticket_type_id;type:uuid;primaryKey" json:"ticket_type_id"`
+	Quantity     int     `gorm:"column:quantity" json:"quantity"`
+	UnitPrice    float64 `gorm:"column:unit_price" json:"unit_price"`
+}
+
+func (BookingItem) TableName() string { return "booking_items" }
+
+type Payment struct {
+	CustomerID        string    `gorm:"column:customer_id;type:uuid;primaryKey" json:"customer_id"`
+	PaymentID         string    `gorm:"column:payment_id;type:uuid;primaryKey" json:"payment_id"`
+	BookingID         string    `gorm:"column:booking_id;type:uuid" json:"booking_id"`
+	Amount            float64   `gorm:"column:amount" json:"amount"`
+	Status            string    `gorm:"column:status" json:"status"`
+	ProviderReference *string   `gorm:"column:provider_reference" json:"provider_reference,omitempty"`
+	CreatedAt         time.Time `gorm:"column:created_at" json:"created_at"`
+}
+
+func (Payment) TableName() string { return "payments" }
+
+type BookingItemInput struct {
+	TicketTypeID string `json:"ticket_type_id"`
+	Quantity     int    `json:"quantity"`
+}
+
+type CreateBookingRequest struct {
+	CustomerID string             `json:"customer_id"`
+	Items      []BookingItemInput `json:"items"`
+}
+
 type BookingSummary struct {
 	Total     int64 `json:"total"`
 	Paid      int64 `json:"paid"`

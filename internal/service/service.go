@@ -13,6 +13,10 @@ func New(repository *repository.Repository) *Service {
 	return &Service{repository: repository}
 }
 
+func (s *Service) CreateBooking(request model.CreateBookingRequest) (model.Booking, error) {
+	return s.repository.CreateBooking(request)
+}
+
 func (s *Service) ListBookingsByCustomer(customerID string) ([]model.Booking, error) {
 	return s.repository.ListBookingsByCustomer(customerID)
 }
